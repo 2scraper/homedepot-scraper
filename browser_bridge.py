@@ -120,7 +120,12 @@ _BROWSER_GONE_TYPES = ("TargetClosedError", "InvalidSessionIdException")
 _BROWSER_GONE_RE = re.compile(
     r"Target page, context or browser has been closed"        # Playwright
     r"|Session closed\. Most likely the page has been closed"  # pyppeteer
-    r"|invalid session id")                                    # Selenium
+    r"|invalid session id"                                     # Selenium
+    # Selenium with chromedriver itself gone: the wire-protocol call to the
+    # local driver is refused (urllib3 MaxRetryError on /session/<id>/...).
+    # A page read never reaches the site through urllib3, so this is always
+    # the driver. Measured 2026-11-30 by killing chromedriver.
+    r"|Max retries exceeded with url: /session/")
 
 
 def browser_gone(exc: BaseException) -> bool:
