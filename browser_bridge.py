@@ -120,6 +120,7 @@ _BROWSER_GONE_TYPES = ("TargetClosedError", "InvalidSessionIdException")
 _BROWSER_GONE_RE = re.compile(
     r"Target page, context or browser has been closed"        # Playwright
     r"|Session closed\. Most likely the page has been closed"  # pyppeteer
+    r"|Protocol error [\w.]+: Target closed"                   # pyppeteer, a call in flight
     r"|invalid session id"                                     # Selenium
     # Selenium with chromedriver itself gone: the wire-protocol call to the
     # local driver is refused (urllib3 MaxRetryError on /session/<id>/...).
