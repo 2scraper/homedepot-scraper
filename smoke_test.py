@@ -1628,6 +1628,176 @@ def test_a_transport_fault_after_rows_keeps_the_rows():
             eq("scope carries the store", meta["scope"]["store_id"], "121")
 
 
+def _gone(type_name, message):
+    """An exception shaped like the one an engine raises (class name and
+    text measured 2026-11-27 by killing a local Chromium under each driver)."""
+    return type(type_name, (Exception,), {})(message)
+
+
+PW_CLOSED = ("TargetClosedError",
+             "Page.wait_for_timeout: Target page, context or browser has been closed")
+PP_CLOSED = ("NetworkError", "Protocol Error (Runtime.callFunctionOn): Session closed. "
+                             "Most likely the page has been closed.")
+SE_CLOSED = ("InvalidSessionIdException",
+             "Message: invalid session id: session deleted as the browser has closed the connection")
+NAVIGATING = [("Error", "Page.content: Unable to retrieve content because the page is "
+                        "navigating and changing the content."),
+              ("NetworkError", "Execution context was destroyed, most likely because of a navigation."),
+              ("Error", "Page.goto: net::ERR_CONNECTION_CLOSED at " + LISTING_URL)]
+
+
+class _ClosingDriver(_PageDriver):
+    """Page `close_on` never paints and the browser goes away during the
+    readiness wait — in `sleep` (Playwright's wait_for_timeout) or in
+    `content`/`count` (Selenium and pyppeteer: their sleep never touches the
+    browser)."""
+
+    def __init__(self, pages, close_on, where):
+        super().__init__(pages)
+        self.close_on, self.where = close_on, where
+
+    def navigate(self, url):
+        status = super().navigate(url)
+        if self.visits == self.close_on:
+            self.current = ""
+        return status
+
+    def _closed(self, where):
+        import browser_bridge
+        if self.where == where and self.visits == self.close_on:
+            raise browser_bridge.browser_closed_error(_gone(*PW_CLOSED))
+
+    def content(self):
+        self._closed("content")
+        return super().content()
+
+    def count(self, selector):
+        self._closed("content")
+        return super().count(selector)
+
+    def sleep(self, ms):
+        self._closed("sleep")
+
+
+def test_a_browser_that_closes_mid_run_keeps_the_rows_gathered_before_it():
+    """A browser that went away mid-run (a Scraping Browser session closing,
+    a local Chromium crashing) is a transport fault. Playwright's
+    TargetClosedError came out of the readiness wait's sleep outside any
+    BridgeError and ended the run as a crash: exit 1, page 1's rows thrown
+    away. Now: exit 6 with the rows kept, exit 5 before any row."""
+    import browser_bridge
+    import output_writer as O
+    for name, (t, m) in (("playwright", PW_CLOSED), ("pyppeteer", PP_CLOSED), ("selenium", SE_CLOSED)):
+        check("browser_gone recognises %s's closed browser" % name, browser_bridge.browser_gone(_gone(t, m)))
+    for t, m in NAVIGATING:
+        check("browser_gone leaves %r alone" % m[:40], not browser_bridge.browser_gone(_gone(t, m)))
+    err = browser_bridge.browser_closed_error(_gone("TargetClosedError", "Target page, context or browser "
+                                                    "has been closed ws://" + "u:p" + "@cb.2captcha.com:9222"))
+    check("the closed-browser error is a BridgeError", isinstance(err, browser_bridge.BridgeError))
+    check("and masks a credentialled URL", "u:p@" not in str(err), str(err))
+
+    listing = fixture("listing_mitersaws.html")
+    for where in ("sleep", "content"):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "o")
+            driver = _ClosingDriver([listing, listing], 2, where)
+            rc, _ = _quiet(browser_bridge.run, _BridgeArgs(out), driver)
+            eq("closed in %s on page 2: exit 6" % where, rc, O.EXIT_PARTIAL)
+            rows = json.load(open(out + ".json")) if os.path.exists(out + ".json") else []
+            eq("closed in %s on page 2: page 1's rows kept" % where, len(rows), 4)
+            attempt = out + O.ATTEMPT_META_SUFFIX
+            meta = json.load(open(attempt)) if os.path.exists(attempt) else {}
+            eq("closed in %s on page 2: page 2 recorded as failed" % where, meta.get("pages_failed"), [2])
+            check("closed in %s on page 2: the reason is kept" % where,
+                  "the browser closed" in json.dumps(meta))
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "o")
+        rc, _ = _quiet(browser_bridge.run, _BridgeArgs(out), _ClosingDriver([listing], 1, "sleep"))
+        eq("closed on page 1: exit 5, not a crash", rc, O.EXIT_REMOTE_API_ERROR)
+        check("closed on page 1: nothing written", not os.path.exists(out + ".json"))
+
+
+def test_each_engine_turns_a_closed_browser_into_a_bridge_error():
+    """The drivers swallowed every exception in content()/count()/attr() and
+    returned "" / 0 / None — a dead browser then looked like a page still
+    loading until the timeout. Only the measured closed-browser errors change
+    that; a navigating page keeps the quiet retry."""
+    import browser_bridge
+
+    def raiser(exc):
+        def f(*a, **k):
+            raise exc
+        return f
+
+    engines = (("playwright", "playwright_scraper", "PlaywrightDriver", PW_CLOSED),
+               ("selenium", "selenium_scraper", "SeleniumDriver", SE_CLOSED),
+               ("pyppeteer", "puppeteer_scraper", "PuppeteerDriver", PP_CLOSED))
+    for engine, module, cls, closed in engines:
+        try:
+            mod = __import__(module)
+        except ImportError:
+            SKIPS.append("%s closed-browser guard (engine absent)" % engine)
+            print("SKIP %s closed-browser guard (engine absent)" % engine)
+            continue
+        for label, exc, gone in (("closed", _gone(*closed), True), ("navigating", _gone(*NAVIGATING[0]), False)):
+            page = type("Page", (), {})()
+            for attr in ("content", "querySelectorAll", "querySelector", "wait_for_timeout", "locator", "evaluate"):
+                setattr(page, attr, raiser(exc))
+            drv = type("Drv", (), {"page_source": property(raiser(exc))})()
+            drv.find_elements = drv.find_element = raiser(exc)
+            d = getattr(mod, cls).__new__(getattr(mod, cls))
+            d._page, d._driver, d._browser = page, drv, None
+            if engine == "pyppeteer":
+                import asyncio
+                loop = asyncio.new_event_loop()
+                d._run = loop.run_until_complete
+            else:
+                d._run = lambda x: x
+            if engine == "selenium":
+                import proxy_meter
+                real_current = proxy_meter.current
+                proxy_meter.current = lambda: type("M", (), {"poll_selenium": lambda self, d: None})()
+            try:
+                for op, call, quiet in (("content", lambda: d.content(), ""), ("count", lambda: d.count("a"), 0),
+                                        ("attr", lambda: d.attr("a", "href"), None)):
+                    try:
+                        got = call()
+                        check("%s %s on a %s browser" % (engine, op, label), not gone and got == quiet, repr(got))
+                    except browser_bridge.BridgeError as e:
+                        check("%s %s on a %s browser" % (engine, op, label),
+                              gone and "the browser closed" in str(e), str(e))
+            finally:
+                if engine == "selenium":
+                    proxy_meter.current = real_current
+            if engine == "playwright":
+                try:
+                    d.sleep(10)
+                    raised = None
+                except browser_bridge.BridgeError:
+                    raised = "BridgeError"
+                except Exception:
+                    raised = "as-is"
+                eq("playwright sleep on a %s browser raises" % label, raised,
+                   "BridgeError" if gone else "as-is")
+        if engine == "pyppeteer":
+            import asyncio
+            for connected, want in ((False, "BridgeError"), (True, "")):
+                d = mod.PuppeteerDriver.__new__(mod.PuppeteerDriver)
+                page = type("Page", (), {"content": lambda self: None})()
+                conn = type("Conn", (), {"_connected": connected})()
+                d._page, d._browser = page, type("B", (), {"_connection": conn})()
+
+                def never_settles(coro):
+                    coro.close()
+                    raise asyncio.TimeoutError()
+                d._run = never_settles
+                try:
+                    got = d.content()
+                except browser_bridge.BridgeError:
+                    got = "BridgeError"
+                eq("pyppeteer: a read that never settles, connection %s"
+                   % ("dropped" if not connected else "up"), got, want)
+
 def test_an_empty_document_is_not_a_block():
     """39 bytes with none of the site's assets is a navigation that produced
     nothing — not Akamai's refusal (which is ~370 bytes)."""

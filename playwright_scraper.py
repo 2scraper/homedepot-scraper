@@ -221,20 +221,26 @@ class PlaywrightDriver:
     def content(self):
         try:
             return self._page.content()
-        except Exception:
+        except Exception as exc:
+            if browser_bridge.browser_gone(exc):
+                raise browser_bridge.browser_closed_error(exc) from None
             return ""
 
     def count(self, selector):
         try:
             return self._page.locator(selector).count()
-        except Exception:
+        except Exception as exc:
+            if browser_bridge.browser_gone(exc):
+                raise browser_bridge.browser_closed_error(exc) from None
             return 0
 
     def attr(self, selector, name):
         try:
             node = self._page.locator(selector).first
             return node.get_attribute(name)
-        except Exception:
+        except Exception as exc:
+            if browser_bridge.browser_gone(exc):
+                raise browser_bridge.browser_closed_error(exc) from None
             return None
 
     # The paid captcha rung's two page operations. Playwright evaluates an
@@ -246,7 +252,12 @@ class PlaywrightDriver:
         return bool(self._page.evaluate(captcha_solver.INJECT_TOKEN_JS, token))
 
     def sleep(self, ms):
-        self._page.wait_for_timeout(ms)
+        try:
+            self._page.wait_for_timeout(ms)
+        except Exception as exc:
+            if browser_bridge.browser_gone(exc):
+                raise browser_bridge.browser_closed_error(exc) from None
+            raise
 
     def stop(self):
         for closer in (self._page, self._context, self._browser):

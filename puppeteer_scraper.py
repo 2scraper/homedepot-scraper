@@ -28,6 +28,11 @@ import proxy_pool
 from pyppeteer import connect, launch
 
 
+# Reading the page is quick; past this the browser is asked whether it is
+# still there.
+READ_TIMEOUT_S = 15
+
+
 class PuppeteerDriver:
     name = "pyppeteer"
 
@@ -81,27 +86,40 @@ class PuppeteerDriver:
                   "timeout": self.args.timeout * 1000}))
         return response.status if response else None
 
-    def content(self):
+    def _connected(self):
+        conn = getattr(self._browser, "_connection", None)
+        return bool(getattr(conn, "_connected", True))
+
+    def _read(self, call, quiet):
+        """A bounded page read: a dead browser is a BridgeError, a page that
+        is only navigating gives `quiet` and is retried by the caller. With
+        the browser killed between calls, an unbounded page.content() never
+        settled and the run hung for good (measured 2026-11-27)."""
         try:
-            return self._run(self._page.content())
-        except Exception:
-            return ""
+            return self._run(asyncio.wait_for(call(), READ_TIMEOUT_S))
+        except Exception as exc:
+            if browser_bridge.browser_gone(exc):
+                raise browser_bridge.browser_closed_error(exc) from None
+            if not self._connected():
+                raise browser_bridge.BridgeError(
+                    "the browser closed: the CDP connection dropped (%s)"
+                    % type(exc).__name__) from None
+            return quiet
+
+    def content(self):
+        return self._read(lambda: self._page.content(), "")
 
     def count(self, selector):
-        try:
-            return len(self._run(self._page.querySelectorAll(selector)))
-        except Exception:
-            return 0
+        found = self._read(lambda: self._page.querySelectorAll(selector), None)
+        return 0 if found is None else len(found)
 
     def attr(self, selector, name):
-        try:
-            node = self._run(self._page.querySelector(selector))
+        async def read():
+            node = await self._page.querySelector(selector)
             if node is None:
                 return None
-            return self._run(self._page.evaluate(
-                "(el, n) => el.getAttribute(n)", node, name))
-        except Exception:
-            return None
+            return await self._page.evaluate("(el, n) => el.getAttribute(n)", node, name)
+        return self._read(read, None)
 
     # The paid captcha rung's two page operations. pyppeteer evaluates an
     # arrow function and passes extra arguments to it.
