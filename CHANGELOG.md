@@ -86,6 +86,10 @@ violation.
 
 ### Fixed
 
+- A browser that closes mid-run (a Scraping Browser session ending, a local Chromium crashing) no longer crashes the run or throws away its rows.
+  > Behaviour change: Playwright runs now exit **6** (partial, the rows gathered before it written) or **5** (no row yet) instead of **1** (crash).
+
+  Playwright's `TargetClosedError` from the readiness wait escaped as a crash. All three engines now raise the transport error for a closed browser from their page reads (and Playwright's waits), so the existing partial-run path applies; Selenium and pyppeteer no longer read a dead browser as a page still loading until the timeout, and pyppeteer's page reads are bounded (15 s) so a browser that died between calls cannot hang the run. A page that is only navigating is still waited out as before. Under Selenium, chromedriver itself dying (every page read failing with `MaxRetryError` on the local `/session/…` call) is recognised the same way instead of reading as an empty page.
 - Proxy traffic meter: Selenium and Puppeteer no longer count requests that never leave the browser. Chrome's new-tab page loads `chrome://` scripts (about 2.8 MB, seen through a stub proxy) that were reported as finished loads and added to `proxy_bytes`, enough to bring a run noticeably closer to `--proxy-budget-mb`. Only `http(s)` requests and responses are counted now.
 
 ## [1.1.0] — 2026-10-15
