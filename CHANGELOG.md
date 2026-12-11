@@ -65,6 +65,7 @@ violation.
 
 ### Changed
 
+- Docs: the README has new *Requirements and access* and *Verification* sections, and states access with dates: a datacentre address was refused on HTTP and Playwright (2026-12-11), the canary's residential exits were refused over HTTP (2026-12-07), and no path has served content since 2026-10-15. Statements that presented the HTTP path and the remote browser as currently working are dated to their September 2026 measurements.
 - CI only: the offline-checks job runs on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04, where `actions/setup-python` has no Python 3.9 build. 3.9 stays the supported floor.
 - Docker: the image installs `libatomic1` before Playwright. Recent Playwright releases' Node driver needs it to run `playwright install` at all, and the slim base image does not ship it, so the image build failed.
 - CI only: the scheduled canary now starts at 04:47 UTC (Mondays) instead of 06:17, so canaries that share one Scraping Browser profile no longer start at the same time and lock each other out.
