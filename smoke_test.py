@@ -26,6 +26,7 @@ import inspect
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 from typing import List
@@ -756,6 +757,24 @@ def test_the_scanner_catches_the_file_that_actually_leaked():
           "Scraping Browser" in joined)
     check("several independent grounds, not one",
           len(found) >= 4, "(got %d)" % len(found))
+
+    # The Browser API endpoint as the dashboard gives it has no -zone-
+    # segment. A login in that shape must still be caught on its own, with
+    # no URL around it to trip the credentialled-URL rule.
+    dash = scan.scan_text("notes.txt", "HOMEDEPOT_CDP_LOGIN=bc9876fedcba-country-us"
+                                       "-pid-pdeadbeef\n")
+    check("caught: a Scraping Browser login in the dashboard's shape (no -zone-)",
+          any("Scraping Browser" in f for f in dash), repr(dash))
+    check("a dashboard-shaped template is not a finding",
+          scan.scan_text("README.md", "ws://{login}-country-us-pid-{profileId}:"
+                                      "{password}@cb.2captcha.com:9222") == [])
+    # .env.example shows the endpoint in that shape too, not a -zone- one.
+    with open(os.path.join(HERE, ".env.example"), encoding="utf-8") as handle:
+        shown = re.findall(r"ws://\{login\}[^\s\"'`]*", handle.read())
+    check(".env.example shows the Browser API endpoint as the dashboard gives it (no -zone-)",
+          bool(shown) and all(re.fullmatch(r"ws://\{login\}-country-[a-z]{2}-pid-\{profileId\}:"
+                                           r"\{password\}@cb\.2captcha\.com:9222", u)
+                              for u in shown), repr(shown))
 
     # And it must stay QUIET on this repo's own documentation, or nobody will
     # leave it switched on.
