@@ -7,7 +7,9 @@ model, ratings and the site's own category hierarchy. JSON or CSV, one row
 schema for both modes, and a run-metadata sidecar that says whether the result
 is complete.
 
-Four transports: **plain HTTP** (free, and it works here), **Playwright**
+Four transports: **plain HTTP** (free; it served content through a US
+residential exit in September and October 2026, but see
+[Requirements and access](#requirements-and-access) for its current state), **Playwright**
 (primary browser engine), **Selenium**, **pyppeteer**, or a remote browser over
 CDP such as the **Scraping Browser API**.
 
@@ -74,6 +76,20 @@ API** is the browser transport that works here and a local Chromium is not.
 
 ---
 
+## Requirements and access
+
+| | |
+|---|---|
+| Runtime | Python 3.9+; `http_scraper.py` needs only `requirements.txt` and system `curl`; Playwright is the primary browser engine, Selenium or pyppeteer as alternatives, one per virtualenv |
+| Coverage | homedepot.com category listings (`/b/…`) and product pages (`/p/…`): one row per product with per-store price, stock, brand, model, rating and category hierarchy. See [What you get](#what-you-get) |
+| Required for the documented scenario | **A US residential exit.** A datacentre address was refused on both the HTTP and the Playwright transport on 2026-12-11, and the residential exits the canary used were refused through the HTTP client on 2026-12-07. **No path has been verified as working since 2026-10-15** |
+| Optional: residential proxies | `HOMEDEPOT_PROXY`. The US exit this site requires; in September 2026 a pool of session-pinned exits served the full grid over `curl` |
+| Optional: 2Captcha Scraping Browser API | `HOMEDEPOT_CDP_ENDPOINT`. The browser transport that served content on 2026-09-22/23, when a local Chromium was refused. Not re-measured since |
+| Optional: captcha solving, fingerprint | Not needed for access: no captcha has appeared on this site. The fingerprint is a separate subscription. See [Do you need the paid products?](#do-you-need-the-paid-products) |
+| Measured | Served runs: 2026-09-22/23 and canary runs until 2026-10-15. Refusals: canary 2026-12-07 at `45652ba`, free runs 2026-12-11 at `5596ec1`. See [Verification](#verification) |
+
+---
+
 ## Install
 
 ```bash
@@ -121,7 +137,8 @@ to hide it.
 ## Usage
 
 ```bash
-# A category listing, three pages, JSON and CSV. No browser, no paid rung.
+# A category listing, three pages, JSON and CSV. No browser. Needs a US
+# residential exit in HOMEDEPOT_PROXY; refused from a datacentre (2026-12-11)
 python3 http_scraper.py \
   --url https://www.homedepot.com/b/Tools-Power-Tools-Saws-Miter-Saws/N-5yc1vZc2d7 \
   --pages 3 --out miter
@@ -130,7 +147,8 @@ python3 http_scraper.py \
 python3 http_scraper.py --url <same> --pages 3 \
   --proxy-sessions 8 --proxy-shuffle --proxy-block-retries 5 --out miter
 
-# Through a real browser — the transport that clears Akamai's interstitial
+# Through a real browser. Over --cdp-endpoint this cleared Akamai's interstitial
+# in September 2026; a local headless Chromium was refused (2026-09-23, 2026-12-11)
 python3 playwright_scraper.py --url <same> --pages 3 --out miter
 
 # One product page: adds gtin13, colour, dimensions and the full description
@@ -313,8 +331,9 @@ good 1.35 MB listing to the paid solver.
 shells out to system `curl` (see *The one thing you actually need*), needs no
 browser, and rotates exits when a page is refused.
 
-**Playwright is the primary browser engine**, and over `--cdp-endpoint` it is
-the transport measured to clear Akamai's interstitial every time. Selenium and
+**Playwright is the primary browser engine**, and over `--cdp-endpoint` it was
+the transport measured to clear Akamai's interstitial every time in the
+2026-09-23 runs (not re-measured since). Selenium and
 pyppeteer exist for parity: same flags (except Playwright's `--fingerprint`,
 below), same exit codes, same run metadata.
 
@@ -327,7 +346,9 @@ below), same exit codes, same run metadata.
 | Authenticated proxy | yes | yes | yes | **no** | n/a |
 | Rotates exits on a refusal | yes | no | no | no | no |
 
-**Live-verified** means it has fetched and parsed a real page from this site.
+**Live-verified** means it has fetched and parsed a real page from this site,
+in September and October 2026; see [Verification](#verification) for what has
+been refused since.
 pyppeteer and Selenium have been exercised in their own virtualenvs — `pip
 check` clean, suite green, their documented guards asserted — but neither has
 been pointed at homedepot.com.
@@ -532,6 +553,23 @@ category URLs; the product sitemap index spans 96 files.
 
 ---
 
+## Verification
+
+**No path has served content since 2026-10-15.** The 2Captcha Scraping Browser
+API was not re-measured in this pass, so whether it is served today is not
+known.
+
+| Date, commit | Check | Conditions | Result |
+|---|---|---|---|
+| 2026-12-11, `5596ec1` | `http_scraper.py`, Miter Saws, `--pages 1` | one datacentre address, no proxy, no `.env` | Akamai HTTP 403, `stop_reason: blocked`, exit 3 |
+| 2026-12-11, `5596ec1` | `playwright_scraper.py`, same URL, `--pages 1` | headless, same address, no proxy, no `.env` | Akamai HTTP 403, exit 3 |
+| 2026-12-07, `45652ba` | [Canary](https://github.com/2scraper/homedepot-scraper/actions/workflows/canary.yml), `http_scraper.py` through the `HOMEDEPOT_PROXY` secret | GitHub runner, 3 rotated session-pinned 2Captcha residential exits | Akamai HTTP 403 on every exit, exit 3. With the proxy secret set the canary does not run the browser path, so it says nothing about the Scraping Browser API |
+| 2026-10-16 to 2026-12-07 | Canary, scheduled and manual | GitHub runner | every run failed |
+| 2026-10-03 to 2026-10-15, `e936eac` | Canary, scheduled | GitHub runner | green; last green run 2026-10-15 |
+| 2026-09-22/23 | Access matrix and served runs | US residential exits, `curl` and the Scraping Browser API | see [The one thing you actually need](#the-one-thing-you-actually-need) and [Measured results](#measured-results) |
+
+---
+
 ## Comparing two runs
 
 ```bash
@@ -581,8 +619,9 @@ empty".
 ## Do you need the paid products?
 
 **For the HTTP path: a US residential exit, yes. Everything else, no.** There
-is no captcha to solve here, and the free `http_scraper.py` returns the full
-grid from an unscored exit.
+is no captcha to solve here, and in September 2026 the free `http_scraper.py`
+returned the full grid from an unscored exit. On 2026-12-07 every residential
+exit the canary tried was refused; see [Verification](#verification).
 
 What the 2Captcha products buy:
 
@@ -590,9 +629,9 @@ What the 2Captcha products buy:
   this site requires. Exits are scored individually and the rate moves (4 of 6
   exits served content in one measurement, 1 of 3 an hour later, 3 of 6 later
   still), so a pool beats a single address.
-* **Scraping Browser API** — `HOMEDEPOT_CDP_ENDPOINT`. **The only browser
-  transport measured to work here**, because a local Chromium is refused
-  outright. `country-us` picks the exit; `pid-` is a persistent profile.
+* **2Captcha Scraping Browser API** — `HOMEDEPOT_CDP_ENDPOINT`. **The only browser
+  transport measured to work here** (2026-09-22/23, not re-measured since),
+  because a local Chromium is refused outright. `country-us` picks the exit; `pid-` is a persistent profile.
 * **[Captcha solving](https://2captcha.com)** — `TWOCAPTCHA_KEY`. On this site
   it has never had anything to do: no widget has appeared on a listing or a
   product page. If one does, the browser engines buy at most one solve per
