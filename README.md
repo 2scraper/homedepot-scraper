@@ -82,11 +82,11 @@ API** is the browser transport that works here and a local Chromium is not.
 |---|---|
 | Runtime | Python 3.9+; `http_scraper.py` needs only `requirements.txt` and system `curl`; Playwright is the primary browser engine, Selenium or pyppeteer as alternatives, one per virtualenv |
 | Coverage | homedepot.com category listings (`/b/…`) and product pages (`/p/…`): one row per product with per-store price, stock, brand, model, rating and category hierarchy. See [What you get](#what-you-get) |
-| Required for the documented scenario | **A US residential exit.** A datacentre address was refused on both the HTTP and the Playwright transport on 2026-12-11, and the residential exits the canary used were refused through the HTTP client on 2026-12-07. **No path has been verified as working since 2026-10-15** |
+| Required for the documented scenario | **A US residential exit.** A datacentre address was refused on both the HTTP and the Playwright transport on 2026-12-11, the residential exits the canary used were refused through the HTTP client on 2026-12-07, and the 2Captcha Scraping Browser API with a US exit was refused on 2026-12-13. **No working path as of 2026-12-13**; the last served run was on 2026-10-15 |
 | Optional: residential proxies | `HOMEDEPOT_PROXY`. The US exit this site requires; in September 2026 a pool of session-pinned exits served the full grid over `curl` |
-| Optional: 2Captcha Scraping Browser API | `HOMEDEPOT_CDP_ENDPOINT`. The browser transport that served content on 2026-09-22/23, when a local Chromium was refused. Not re-measured since |
+| Optional: 2Captcha Scraping Browser API | `HOMEDEPOT_CDP_ENDPOINT`. The browser transport that served content on 2026-09-22/23, when a local Chromium was refused. On 2026-12-13 a US session got Akamai's refusal page instead (exit 3) |
 | Optional: captcha solving, fingerprint | Not needed for access: no captcha has appeared on this site. The fingerprint is a separate subscription. See [Do you need the paid products?](#do-you-need-the-paid-products) |
-| Measured | Served runs: 2026-09-22/23 and canary runs until 2026-10-15. Refusals: canary 2026-12-07 at `45652ba`, free runs 2026-12-11 at `5596ec1`. See [Verification](#verification) |
+| Measured | Served runs: 2026-09-22/23 and canary runs until 2026-10-15. Refusals: canary 2026-12-07 at `45652ba`, free runs 2026-12-11 at `5596ec1`, Scraping Browser API 2026-12-13 at `3aae33f`. See [Verification](#verification) |
 
 ---
 
@@ -555,12 +555,13 @@ category URLs; the product sitemap index spans 96 files.
 
 ## Verification
 
-**No path has served content since 2026-10-15.** The 2Captcha Scraping Browser
-API was not re-measured in this pass, so whether it is served today is not
-known.
+**No working path as of 2026-12-13.** No path has served content since
+2026-10-15; the 2Captcha Scraping Browser API was re-measured on 2026-12-13 and
+refused as well.
 
 | Date, commit | Check | Conditions | Result |
 |---|---|---|---|
+| 2026-12-13, `3aae33f` | `playwright_scraper.py`, Miter Saws, `--pages 1`, through the 2Captcha Scraping Browser API | GitHub runner, `HOMEDEPOT_CDP_ENDPOINT` with a US exit, one profile, no local captcha solving | HTTP 200 but Akamai's refusal page (2224 bytes, no site assets) after a 45 s readiness wait, `stop_reason: blocked`, exit 3. A first attempt minutes earlier did not connect (`profile_locked`: the profile was busy) and says nothing about the site |
 | 2026-12-11, `5596ec1` | `http_scraper.py`, Miter Saws, `--pages 1` | one datacentre address, no proxy, no `.env` | Akamai HTTP 403, `stop_reason: blocked`, exit 3 |
 | 2026-12-11, `5596ec1` | `playwright_scraper.py`, same URL, `--pages 1` | headless, same address, no proxy, no `.env` | Akamai HTTP 403, exit 3 |
 | 2026-12-07, `45652ba` | [Canary](https://github.com/2scraper/homedepot-scraper/actions/workflows/canary.yml), `http_scraper.py` through the `HOMEDEPOT_PROXY` secret | GitHub runner, 3 rotated session-pinned 2Captcha residential exits | Akamai HTTP 403 on every exit, exit 3. With the proxy secret set the canary does not run the browser path, so it says nothing about the Scraping Browser API |
