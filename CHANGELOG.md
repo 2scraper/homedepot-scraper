@@ -12,7 +12,19 @@ violation.
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-15
+
 > **Behaviour changes.**
+> - `selenium_scraper.py` with a typed `--cdp-endpoint` exits 2 (usage) rather
+>   than 5; a `HOMEDEPOT_CDP_ENDPOINT` from `.env` is set aside with a notice and
+>   a local Chrome runs.
+> - `diff_runs.py` also refuses two complete runs of different `--pages` or of
+>   different listings (exit 2; `--force` compares anyway).
+> - A hub, the home page, or an empty listing written with `--allow-empty`
+>   (exit 4) is recorded as `status: empty`, not `failed`.
+> - `http_scraper.py`: moving a refused page to another exit no longer uses up
+>   `--retries`; `--proxy-block-retries N` gives N moves, each new exit with
+>   its own `--retries`.
 > - The browser engines (`playwright_scraper.py`, `puppeteer_scraper.py`,
 >   `selenium_scraper.py`) send ONE `HEAD` for
 >   `https://www.homedepot.com/robots.txt` through `--proxy` /
@@ -63,8 +75,23 @@ violation.
   `::error::stopped: proxy budget 10 MB exceeded` when the run hit it. The
   engine jobs run the meter against a stub proxy in a real browser.
 
+### Fixed
+
+- `scraper_api_client.py` called `api.2captcha.com/tasks/sync`, which answers 404, so every run ended in exit 5. It now calls `scraper.2captcha.com` (12 rows, 2026-12-15).
+- `--proxy-block-retries 5` gave two or three moves, because moves shared the `--retries` attempts (the canary's log read "attempt 1/3").
+- The offline suite read the user's `.env`: with `HOMEDEPOT_PROXY` filled in, as the README's first step asks, four "no proxy" checks failed. It now runs on a clean environment.
+- Home Depot's own refusal page ("Oops!! Something went wrong") was reported as "Akamai refused this address; a US residential exit is what this site serves", even through a US residential exit and over the Scraping Browser API (where it also said "this run was headless"). The run now names it as a refusal of the client and advises another Scraping Browser profile, or `--cdp-endpoint` for a local browser.
+- `puppeteer_scraper.py` could not start a local browser on an arm64 Mac (pyppeteer's x86_64 Chromium; exit 5 after 30 s with an empty reason). New `--chromium-path`; the bundled build is checked before launch. Proxy credentials are answered through CDP `Fetch.authRequired`, which current Chrome supports.
+- `puppeteer_scraper.py` over `--cdp-endpoint` closed the remote browser instead of disconnecting and printed about seven asyncio tracebacks after every run; it now disconnects and finishes its background tasks first.
+- `catalog_walk.py` stopped at the default `--limit 50` without saying so; it now does, and `--limit 0` is documented as "all".
+- The home page was called a "category HUB"; the hub message now points at `catalog_walk.py categories` and the leaf sitemap.
+- "--proxy is ignored with --cdp-endpoint" was printed on every run with both values in `.env`, where nobody typed `--proxy`.
+- `tools/browser_profile_client.py accounts` lists only the accounts (with proxy mode, country and profile count); the hint after `--write-env` was copied from another repository.
+
 ### Changed
 
+- Docs: re-measured 2026-12-15 at `1ce8a11` — the Scraping Browser API served three of five US profiles (35 rows over three pages), and which ones changed within hours; residential exits over curl got Akamai's interstitial and a local Chromium was refused. *Requirements and access*, *Verification*, *Engines* and *Do you need the paid products?* say so; TROUBLESHOOTING covers a refused profile.
+- CI only: the canary runs the Scraping Browser route when `HOMEDEPOT_CDP_ENDPOINT` is set (it ran the HTTP route whenever `HOMEDEPOT_PROXY` was set).
 - Docs: the README has new *Requirements and access* and *Verification* sections, and states access with dates: a datacentre address was refused on HTTP and Playwright (2026-12-11), the canary's residential exits were refused over HTTP (2026-12-07), and no path has served content since 2026-10-15. Statements that presented the HTTP path and the remote browser as currently working are dated to their September 2026 measurements.
 - Docs: the Scraping Browser API was re-measured on 2026-12-13 with a US exit and refused (Akamai's refusal page, exit 3); the README now says there is no working path as of that date.
 - CI only: the offline-checks job runs on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04, where `actions/setup-python` has no Python 3.9 build. 3.9 stays the supported floor.

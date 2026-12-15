@@ -138,7 +138,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Discover homedepot.com scrape targets from its sitemaps.")
     parser.add_argument("kind", choices=["categories", "products"])
-    parser.add_argument("--limit", type=int, default=50)
+    parser.add_argument("--limit", type=int, default=50,
+                        help="Stop after this many URLs (default 50; 0 = all). "
+                             "The category sitemap alone lists thousands.")
     parser.add_argument("--grep", default=None,
                         help="Keep only URLs matching this regex.")
     parser.add_argument("--all-category-files", action="store_true",
@@ -198,6 +200,11 @@ def main(argv=None) -> int:
     else:
         for url in found:
             print(url)
+    if found_rc is None and args.limit and len(found) >= args.limit:
+        # 2026-12-15: `--out-file targets.txt` wrote 50 lines and said
+        # nothing, which reads as "the site has 50 categories".
+        print("[i] stopped at --limit %d; there are more. Pass --limit 0 for "
+              "all of them." % args.limit, file=sys.stderr)
     proxy_meter.report()
     if found_rc is not None:
         print("[!] stopped: the proxy budget (--proxy-budget-mb) is spent; %d target(s) found so far."

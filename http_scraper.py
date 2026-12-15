@@ -324,9 +324,19 @@ def fetch(session, url: str, timeout: int, *, retries: int = 2,
     """
     started = time.time()
     last: Optional[FetchResult] = None
+    # Two budgets, counted apart. `retries` is for asking the SAME exit again
+    # (a dropped connection, a timeout); moving a refused page to another
+    # exit is capped by --proxy-block-retries alone, inside `rotate`. They
+    # used to share one loop of `retries + 1` attempts, so the canary's
+    # `--proxy-block-retries 5` gave three attempts and two moves (2026-12-14).
     attempts = max(1, retries + 1)
     exit_label = None
-    for attempt in range(1, attempts + 1):
+    attempt = 0
+    same_exit_tries = 0
+    moves = 0
+    while same_exit_tries < attempts:
+        attempt += 1
+        same_exit_tries += 1
         if proxy_meter.exceeded():
             # --proxy-budget-mb: no further request through the proxy.
             return last or FetchResult(url, error=proxy_meter.STOP_REASON, attempts=attempt - 1,
@@ -352,7 +362,8 @@ def fetch(session, url: str, timeout: int, *, retries: int = 2,
                                attempts=attempt, exit_used=exit_label,
                                elapsed_ms=int((time.time() - started) * 1000))
             if log:
-                log("  attempt %d/%d failed: %s" % (attempt, attempts, last.error))
+                log("  attempt %d (%d/%d on this exit) failed: %s"
+                    % (attempt, same_exit_tries, attempts, last.error))
         else:
             last = FetchResult(
                 url, final_url=str(response.url), status=response.status_code,
@@ -363,21 +374,31 @@ def fetch(session, url: str, timeout: int, *, retries: int = 2,
             if not page_flow.should_retry(state):
                 return last
             if log:
-                log("  attempt %d/%d: %s (HTTP %s, %d bytes)"
-                    % (attempt, attempts, state, last.status, len(last.html)))
+                log("  attempt %d (%d/%d on this exit): %s (HTTP %s, %d bytes)"
+                    % (attempt, same_exit_tries, attempts, state, last.status,
+                       len(last.html)))
             if page_flow.should_rotate_exit(state):
                 # A decision about the ADDRESS: asking the same exit again
                 # only repeats the question. With no other exit to move to,
                 # the answer is final.
-                rotated = rotate() if rotate is not None else None
+                # `rotate` owns the limit (--proxy-block-retries); the hard
+                # cap only guards a caller whose rotate never says "no more".
+                rotated = (rotate() if rotate is not None and moves < MAX_EXIT_MOVES
+                           else None)
                 if rotated is None:
                     return last
+                moves += 1
                 session, exit_label = rotated
+                # A new exit gets its own full set of same-exit retries.
+                same_exit_tries = 0
                 if log:
                     log("  rotating exit -> %s" % exit_label)
-        if attempt < attempts:
+        if same_exit_tries < attempts:
             time.sleep(retry_delay)
     return last  # type: ignore[return-value]
+
+
+MAX_EXIT_MOVES = 64
 
 
 def _mask_text(text: str) -> str:
@@ -500,11 +521,7 @@ def scrape(args) -> Tuple[List[Product], Dict[str, Any]]:
             break
 
         if state == "hub":
-            print("page %d: %s is a category HUB, not a product listing — it "
-                  "has no grid. Pick a leaf category; %s lists them."
-                  % (page, result.final_url,
-                     "https://www.homedepot.com/sitemap/B/PLPs.xml"),
-                  file=sys.stderr)
+            print(P.hub_message(page, result.final_url), file=sys.stderr)
             facts["failed_pages"].append(page)
             break
 

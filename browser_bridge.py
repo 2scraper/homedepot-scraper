@@ -377,7 +377,8 @@ def fetch_page(driver, args, url: str, log=None) -> Dict[str, Any]:
 
 
 def not_served_message(page: int, state: str, status, html: str,
-                       headless: Optional[bool] = None) -> str:
+                       headless: Optional[bool] = None, *, cdp: bool = False,
+                       proxied: bool = False) -> str:
     """What a not-served page looked like, before any guess at why.
 
     A document under 100 bytes that names none of the site's own asset hosts
@@ -394,9 +395,26 @@ def not_served_message(page: int, state: str, status, html: str,
         line += (" — an EMPTY document: the navigation did not complete, so "
                  "this says nothing about the site")
     elif state == "blocked":
-        line += (" — Akamai refused this address; a US residential exit is "
-                 "what this site serves")
-        if headless:
+        kind = P.refusal_kind(html)
+        if kind == "client" and cdp:
+            line += (" — Home Depot's own refusal page for this Scraping Browser "
+                     "exit. Exits differ: on 2026-12-15 three of five US "
+                     "profiles were served and two got this page. Retry on "
+                     "another profile (tools/browser_profile_client.py "
+                     "connection --profile-id ... --write-env)")
+        elif kind == "client":
+            line += (" — Home Depot's own refusal page: the site refused this "
+                     "browser, not the address. A local Chromium got it even "
+                     "through a US residential exit (2026-12-11, 2026-12-15); "
+                     "the Scraping Browser API (--cdp-endpoint) is the route "
+                     "that was served")
+        elif cdp or proxied:
+            line += (" — Akamai refused this exit; try another one (a US "
+                     "residential exit is what this site serves)")
+        else:
+            line += (" — Akamai refused this address; a US residential exit is "
+                     "what this site serves")
+        if headless and not cdp:
             line += " (this run was headless)"
     return line
 
@@ -489,7 +507,9 @@ def run(args, driver) -> int:
                 facts["failed_pages"].append(1)
                 print(not_served_message(1, result["state"], result["status"],
                                          result["html"],
-                                         getattr(args, "headless", None)),
+                                         getattr(args, "headless", None),
+                                         cdp=bool(getattr(args, "cdp_endpoint", None)),
+                                         proxied=bool(getattr(args, "proxy", None) or getattr(args, "proxy_file", None))),
                       file=sys.stderr)
                 if _is_empty_document(result["html"]):
                     stop_reason = "empty_document"
@@ -519,7 +539,9 @@ def run(args, driver) -> int:
                     facts["failed_pages"].append(page)
                     print(not_served_message(page, state, result["status"],
                                              result["html"],
-                                             getattr(args, "headless", None)),
+                                             getattr(args, "headless", None),
+                                         cdp=bool(getattr(args, "cdp_endpoint", None)),
+                                         proxied=bool(getattr(args, "proxy", None) or getattr(args, "proxy_file", None))),
                           file=sys.stderr)
                     if _is_empty_document(result["html"]):
                         stop_reason = "empty_document"
@@ -527,9 +549,7 @@ def run(args, driver) -> int:
                         facts["blocked"] = True
                     break
                 if state == "hub":
-                    print("page %d: that URL is a category HUB, not a product "
-                          "listing — it has no grid. Pick a leaf category."
-                          % page, file=sys.stderr)
+                    print(P.hub_message(page, target), file=sys.stderr)
                     facts["failed_pages"].append(page)
                     break
 
@@ -716,12 +736,26 @@ def build_parser(description: str):
     return p
 
 
-def parse_args(parser, argv=None):
+def parse_args(parser, argv=None, *, cdp_capable=True):
     args = parser.parse_args(argv)
     # Captured before the environment fills it in: only an endpoint typed on
     # the command line is a usage conflict with --fingerprint.
     typed_cdp = bool(args.cdp_endpoint)
+    typed_proxy = bool(args.proxy)
     env_config.apply(args)
+    if not cdp_capable and args.cdp_endpoint:
+        # Selenium: chromedriver's debuggerAddress is a bare host:port with
+        # nowhere to put the endpoint's password. A typed endpoint is a usage
+        # error (exit 2); one from .env -- the README's recommended setup --
+        # is set aside so the engine can still run a local Chrome.
+        if typed_cdp:
+            parser.error("selenium cannot use --cdp-endpoint: chromedriver's "
+                         "debuggerAddress takes a bare host:port and has nowhere "
+                         "to put the endpoint's password. Use playwright_scraper.py "
+                         "or puppeteer_scraper.py for the Scraping Browser API.")
+        print("[i] selenium cannot use HOMEDEPOT_CDP_ENDPOINT from the "
+              "environment; launching a local Chrome instead.", file=sys.stderr)
+        args.cdp_endpoint = None
     if getattr(args, "fingerprint", False):
         # A fingerprint is for a browser launched HERE; never stacked on the
         # Scraping Browser, which brings its own. Checked before the proxy
@@ -739,7 +773,15 @@ def parse_args(parser, argv=None):
                          "environment): the Fingerprint API uses that key, on a "
                          "separate subscription.")
     if args.cdp_endpoint and args.proxy:
-        print("[!] --proxy is ignored with --cdp-endpoint: the remote browser "
-              "brings its own exit.", file=sys.stderr)
+        # Name the source: with both in .env (the recommended setup) nobody
+        # typed --proxy, and a warning about a flag that was never given
+        # reads as a mistake on every run.
+        if typed_proxy:
+            print("[!] --proxy is ignored with --cdp-endpoint: the remote "
+                  "browser brings its own exit.", file=sys.stderr)
+        else:
+            print("[i] Using the Scraping Browser API; HOMEDEPOT_PROXY is not "
+                  "used for this run (the remote browser brings its own exit).",
+                  file=sys.stderr)
         args.proxy = None
     return args

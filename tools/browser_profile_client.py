@@ -260,8 +260,23 @@ def cmd_accounts(args, key):
     if args.raw:
         print(json.dumps(safe(data), indent=2, ensure_ascii=False))
         return
-    table(data, ["id", "login", "name"], "no accounts")
-    print("\nUse the id as --account-id.")
+    # Only the accounts themselves. The generic table walked every nested
+    # dict carrying an `id` -- the project (`id=1 name=2captcha`), the proxy
+    # account and the default profile -- and printed them at the same level,
+    # so it was not clear which number --account-id wanted (2026-12-15).
+    items = data.get("data") if isinstance(data, dict) else None
+    accounts = list(items.values()) if isinstance(items, dict) else items
+    accounts = [a for a in (accounts or []) if isinstance(a, dict) and "id" in a]
+    if not accounts:
+        table(data, ["id", "login", "name"], "no accounts")
+    for a in accounts:
+        cells = {"account-id": a.get("id"), "name": a.get("name"),
+                 "proxyMode": a.get("proxyMode"), "country": a.get("country"),
+                 "profiles": a.get("profilesCount")}
+        print("  " + "  ".join(f"{k}={safe({k: v})[k]}" for k, v in cells.items()
+                               if v not in (None, "")))
+    print("\nUse the account-id as --account-id. This site needs a US exit: "
+          "the connection URI must carry -country-us.")
 
 
 def cmd_proxy_accounts(args, key):
@@ -322,8 +337,9 @@ def cmd_use(args, key):
     if args.write_env:
         write_env(uri)
         print(f"\nwritten to .env as {VAR}. Now run:")
-        print("  python3 playwright_scraper.py --category 'WOMEN / SALE' \\")
-        print("      --out /tmp/tm-cdp --format json")
+        print("  python3 playwright_scraper.py \\")
+        print("      --url https://www.homedepot.com/b/Tools-Power-Tools-Saws-Miter-Saws/N-5yc1vZc2d7 \\")
+        print("      --pages 1 --out /tmp/homedepot-cdp --format json")
     else:
         print("\nNot written. Add --write-env to put it in .env without the "
               "URI passing through this terminal.")
@@ -352,8 +368,9 @@ def cmd_connection(args, key):
     if args.write_env:
         write_env(uri)
         print(f"\nwritten to .env as {VAR}. Now run:")
-        print("  python3 playwright_scraper.py --category 'WOMEN / SALE' \\")
-        print("      --out /tmp/tm-cdp --format json")
+        print("  python3 playwright_scraper.py \\")
+        print("      --url https://www.homedepot.com/b/Tools-Power-Tools-Saws-Miter-Saws/N-5yc1vZc2d7 \\")
+        print("      --pages 1 --out /tmp/homedepot-cdp --format json")
     else:
         print("\nNot written. Re-run with --write-env to put it in .env "
               "without the URI passing through this terminal.")

@@ -45,6 +45,7 @@ import argparse
 import json
 import re
 import sys
+from urllib.parse import urlparse
 from typing import Dict, List, Tuple
 
 from output_writer import UNIQUE_BY_SKU_MODES
@@ -191,6 +192,9 @@ def _check_comparable(args) -> bool:
     """
     problems = []
     modes = {}
+    pages = {}
+    starts = {}
+    incomplete = False
     for label, path in (("--old", args.old), ("--new", args.new)):
         status, meta = _run_status(path)
         if status is None:
@@ -198,11 +202,19 @@ def _check_comparable(args) -> bool:
         mode = (meta or {}).get("mode")
         if mode:
             modes[label] = mode
+        if mode == "category":
+            if meta.get("pages_requested") is not None:
+                pages[label] = meta.get("pages_requested")
+            if meta.get("start_url"):
+                # The listing, not its spelling: a query string or a
+                # trailing slash does not make it another category.
+                starts[label] = urlparse(meta["start_url"]).path.rstrip("/")
         if mode and mode not in UNIQUE_BY_SKU_MODES:
             problems.append(
                 f"{label} ({path}) is a {mode!r} run, which this tool does "
                 f"not know how to diff.")
         if status != "complete":
+            incomplete = True
             problems.append(
                 f"{label} ({path}) was a {status!r} run — stopped after "
                 f"{meta.get('pages_completed')} of {meta.get('pages_requested')} "
@@ -223,15 +235,29 @@ def _check_comparable(args) -> bool:
             f"and a product run cover different sets of products, so "
             f"added/removed would describe the mode change rather than the "
             f"data.")
+    # Two complete runs can still cover different ground: `--pages 1`
+    # against `--pages 3` reported 23 products "removed" on 2026-12-15.
+    if len(set(pages.values())) > 1:
+        problems.append(
+            f"the two runs asked for different page counts ({pages}). "
+            f"Products on the pages only one run read would show up as "
+            f"added or removed.")
+    if len(set(starts.values())) > 1:
+        problems.append(
+            f"the two runs read different listings ({starts}).")
     if not problems:
         return True
 
     print("[!] Refusing to diff these two runs:")
     for line in problems:
         print(f"      {line}")
-    print("    Re-run the incomplete side, or pass --force to compare "
-          "anyway (added/removed will include rows that were simply never "
-          "fetched).")
+    if incomplete:
+        print("    Re-run the incomplete side, or pass --force to compare "
+              "anyway (added/removed will include rows that were simply never "
+              "fetched).")
+    else:
+        print("    Re-run one side with the same flags, or pass --force to "
+              "compare anyway.")
     return False
 
 
@@ -247,8 +273,9 @@ def parse_args():
                         "for a cron job that should only notify on a real diff.")
     p.add_argument("--force", action="store_true",
                    help="Diff even when a run's .meta.json says it was "
-                        "partial or failed, the modes differ, or the two "
-                        "runs priced different stores.")
+                        "partial or failed, the modes, page counts or "
+                        "listings differ, or the two runs priced different "
+                        "stores.")
     return p.parse_args()
 
 
