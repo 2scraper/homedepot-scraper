@@ -43,7 +43,9 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger("homedepot.scraperapi")
 
-API_BASE = "https://api.2captcha.com"
+# The Scraper API has its own host. api.2captcha.com answers /tasks/sync with
+# 404 (measured 2026-12-15), so every run through it ended in exit 5.
+API_BASE = "https://scraper.2captcha.com"
 SYNC_ENDPOINT = f"{API_BASE}/tasks/sync"
 MAX_API_TIMEOUT = 120
 DEFAULT_OUT = "homedepot_products_scraperapi"

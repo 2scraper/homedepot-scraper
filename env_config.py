@@ -73,6 +73,12 @@ _BRACED_PLACEHOLDER_RE = re.compile(r"\{[^{}]+\}")
 
 _loaded_from = None
 
+# The `.env` read when no path is given. A module variable so the offline
+# suite can point it away from the user's real file: with HOMEDEPOT_PROXY
+# filled in (the README's first step), four "no proxy" checks read the proxy
+# and failed (2026-12-15).
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+
 
 def _parse_line(line):
     """Return (key, value) or None. Understands `export K=V`, quotes, # comments."""
@@ -129,7 +135,7 @@ def duplicate_keys(path=None):
     value with a trailing comment all parse identically in both.
     """
     if path is None:
-        path = Path(__file__).resolve().parent / ".env"
+        path = ENV_PATH
     path = Path(path)
     if not path.is_file():
         return {}
@@ -167,7 +173,7 @@ def load_env(path=None, override=False):
     global _loaded_from
 
     if path is None:
-        path = Path(__file__).resolve().parent / ".env"
+        path = ENV_PATH
     path = Path(path)
 
     if not path.is_file():
@@ -222,7 +228,7 @@ def unknown_keys(path=None):
     silently as "the key just isn't being picked up".
     """
     if path is None:
-        path = Path(__file__).resolve().parent / ".env"
+        path = ENV_PATH
     path = Path(path)
     if not path.is_file():
         return []

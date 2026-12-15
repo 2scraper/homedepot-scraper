@@ -36,6 +36,17 @@ paired trials, headless and headful alike — so switching to a local browser
 makes this worse, not better. Use `--cdp-endpoint` with the Scraping Browser
 API.
 
+**The client one, over `--cdp-endpoint`.** A Scraping Browser profile can get
+it too: on 2026-12-15 two of five fresh US profiles got this page on every
+listing and product URL — directly, with a Referer, or by clicking a link from
+the home page, which itself was served — while the other three returned the
+full grid. It also changes with time: hours later one of the served profiles,
+after about fifteen runs, got the page too, and one refused in the morning was
+served. A retry minutes later on the same profile did not help; point
+`HOMEDEPOT_CDP_ENDPOINT` at another one (`tools/browser_profile_client.py
+connection --profile-id ... --write-env`). The run says which of the two
+refusals it saw.
+
 **The interstitial one.** Arrives with HTTP **200**, so a status check reports
 it as a successful fetch of an empty page. A real browser clears it by running
 its sensor JavaScript; `curl` never will. It is served per exit — in one minute
@@ -49,7 +60,8 @@ four of six exits returned the full listing and one returned this.
 
 **The fix**, in order of cost: more exits (`--proxy-sessions 8 --proxy-shuffle
 --proxy-block-retries 5`), then the Scraping Browser API over
-`--cdp-endpoint`.
+`--cdp-endpoint`, then another Scraping Browser profile. On 2026-12-15 only the
+last two were served.
 
 ---
 

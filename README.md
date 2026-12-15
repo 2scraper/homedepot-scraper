@@ -1,6 +1,6 @@
 # Home Depot Scraper — Per-Store Prices, Stock and Ratings in Python
 
-**Home Depot scraper** — an open-source (MIT) Python tool that reads homedepot.com category listings and product pages and writes per-store prices, stock, brand, model, ratings and the site's category hierarchy to JSON or CSV. Measured on 2026-09-22, it needs a US residential exit — from a non-US address every URL answered 403 — and through that exit `curl` with browser headers got HTTP 200 on 9 of 10 trials while a local Playwright Chromium was refused. Use it to monitor one store's prices and stock, or compare two complete runs with `diff_runs.py`.
+**Home Depot scraper** — an open-source (MIT) Python tool that reads homedepot.com category listings and product pages and writes per-store prices, stock, brand, model, ratings and the site's category hierarchy to JSON or CSV. It needs a US exit — from a non-US address every URL answered 403. On 2026-12-15 the route that served it was the 2Captcha Scraping Browser API (three of five US profiles, 35 rows over three pages), while `curl` through residential exits got Akamai's interstitial and a local Chromium was refused. Use it to monitor one store's prices and stock, or compare two complete runs with `diff_runs.py`.
 
 Scrapes Home Depot category listings and product pages — prices, stock, brand,
 model, ratings and the site's own category hierarchy. JSON or CSV, one row
@@ -8,10 +8,11 @@ schema for both modes, and a run-metadata sidecar that says whether the result
 is complete.
 
 Four transports: **plain HTTP** (free; it served content through a US
-residential exit in September and October 2026, but see
-[Requirements and access](#requirements-and-access) for its current state), **Playwright**
+residential exit in September and October 2026, refused since — see
+[Requirements and access](#requirements-and-access)), **Playwright**
 (primary browser engine), **Selenium**, **pyppeteer**, or a remote browser over
-CDP such as the **Scraping Browser API**.
+CDP such as the **Scraping Browser API**, the route that was served on
+2026-12-15.
 
 [![release](https://img.shields.io/github/v/release/2scraper/homedepot-scraper?sort=semver)](https://github.com/2scraper/homedepot-scraper/releases)
 [![tests](https://github.com/2scraper/homedepot-scraper/actions/workflows/tests.yml/badge.svg)](https://github.com/2scraper/homedepot-scraper/actions/workflows/tests.yml)
@@ -82,11 +83,11 @@ API** is the browser transport that works here and a local Chromium is not.
 |---|---|
 | Runtime | Python 3.9+; `http_scraper.py` needs only `requirements.txt` and system `curl`; Playwright is the primary browser engine, Selenium or pyppeteer as alternatives, one per virtualenv |
 | Coverage | homedepot.com category listings (`/b/…`) and product pages (`/p/…`): one row per product with per-store price, stock, brand, model, rating and category hierarchy. See [What you get](#what-you-get) |
-| Required for the documented scenario | **A US residential exit.** A datacentre address was refused on both the HTTP and the Playwright transport on 2026-12-11, the residential exits the canary used were refused through the HTTP client on 2026-12-07, and the 2Captcha Scraping Browser API with a US exit was refused on 2026-12-13. **No working path as of 2026-12-13**; the last served run was on 2026-10-15 |
-| Optional: residential proxies | `HOMEDEPOT_PROXY`. The US exit this site requires; in September 2026 a pool of session-pinned exits served the full grid over `curl` |
-| Optional: 2Captcha Scraping Browser API | `HOMEDEPOT_CDP_ENDPOINT`. The browser transport that served content on 2026-09-22/23, when a local Chromium was refused. On 2026-12-13 a US session got Akamai's refusal page instead (exit 3) |
+| Required for the documented scenario | **A US exit that the site serves — in practice the 2Captcha Scraping Browser API.** On 2026-12-15 three of five US Scraping Browser profiles were served (35 rows over three pages) and two got Home Depot's refusal page; the HTTP client through six US residential exits got Akamai's interstitial on all six, and a local Chromium through the same exits was refused. A datacentre address was refused on both transports (2026-12-11) |
+| Optional: residential proxies | `HOMEDEPOT_PROXY`. In September 2026 a pool of session-pinned exits served the full grid over `curl`; since 2026-12-07 every residential exit tried has been refused on that route |
+| Optional: 2Captcha Scraping Browser API | `HOMEDEPOT_CDP_ENDPOINT`. The route that served content on 2026-09-22/23 and again on 2026-12-15 (three of five US profiles). Exits differ and change: a refused profile gets the refusal page on every listing and product page, and the same day a served profile was later refused and a refused one served — on exit 3, move to another profile |
 | Optional: captcha solving, fingerprint | Not needed for access: no captcha has appeared on this site. The fingerprint is a separate subscription. See [Do you need the paid products?](#do-you-need-the-paid-products) |
-| Measured | Served runs: 2026-09-22/23 and canary runs until 2026-10-15. Refusals: canary 2026-12-07 at `45652ba`, free runs 2026-12-11 at `5596ec1`, Scraping Browser API 2026-12-13 at `3aae33f`. See [Verification](#verification) |
+| Measured | Served runs: 2026-09-22/23, canary runs until 2026-10-15, and the Scraping Browser API on 2026-12-15 at `1ce8a11`. Refusals: canary 2026-12-07 and 2026-12-14, free runs 2026-12-11, one Scraping Browser profile 2026-12-13, residential proxies and two of five profiles 2026-12-15. See [Verification](#verification) |
 
 ---
 
@@ -144,20 +145,23 @@ python3 http_scraper.py \
   --pages 3 --out miter
 
 # Spread it over a pool of exits, and let a refused page move to another one
+# (up to 5 times; --retries is the separate budget for asking one exit again)
 python3 http_scraper.py --url <same> --pages 3 \
   --proxy-sessions 8 --proxy-shuffle --proxy-block-retries 5 --out miter
 
-# Through a real browser. Over --cdp-endpoint this cleared Akamai's interstitial
-# in September 2026; a local headless Chromium was refused (2026-09-23, 2026-12-11)
+# Through a real browser. Over --cdp-endpoint (HOMEDEPOT_CDP_ENDPOINT in .env)
+# this was served on 2026-12-15; a local Chromium was refused (2026-09-23,
+# 2026-12-11, 2026-12-15)
 python3 playwright_scraper.py --url <same> --pages 3 --out miter
 
 # One product page: adds gtin13, colour, dimensions and the full description
 python3 playwright_scraper.py --mode product \
   --url https://www.homedepot.com/p/.../321488310 --out saw
 
-# Find targets without crawling — the site publishes its whole taxonomy
+# Find targets without crawling — the site publishes its whole taxonomy.
+# --limit defaults to 50; --limit 0 lists every leaf category
 python3 catalog_walk.py categories --grep 'Saws' --limit 20
-python3 catalog_walk.py categories --out-file targets.txt
+python3 catalog_walk.py categories --limit 0 --out-file targets.txt
 
 # Which wall are my exits getting right now?
 ./tools/edge_probe.sh 6
@@ -229,9 +233,12 @@ location, and the Apollo field carries the store in its own name:
 pricing({"isBrandPricingPolicyCompliant":false,"storeId":"121"})
 ```
 
-Store 121 is Cumberland, GA 30339 — the one our US exits were assigned. Every
+Store 121 is Cumberland, GA 30339 — the one our US exits were assigned for
+listings, still on 2026-12-15 from a Californian exit. A product page can
+name another store (8119 on 2026-12-15, in the same session), which is why
+`diff_runs.py` refuses to compare runs that priced different stores. Every
 row carries `store_id`, `store_name` and `store_postal_code`, and so does the
-run sidecar. A price without its store is not a fact.
+run sidecar (`transport_facts`). A price without its store is not a fact.
 
 **`price_source`** says which of the two sources answered: `apollo-searchnav`
 (the `base-searchNav-<itemId>` node in `__APOLLO_STATE__`, the only product
@@ -251,8 +258,9 @@ load-bearing.
 **A category hub returns zero products.** `/b/Tools/N-5yc1vZc1xy` is a *hub*;
 `/b/Tools-Power-Tools-Saws-Miter-Saws/N-5yc1vZc2d7` is a *leaf* with the grid on
 it. A hub is not broken and not blocked — it never had a grid. It reports
-`hub`, is neither retried nor paid for, and points you at the sitemap that
-lists the leaves.
+`hub` (exit 4; with `--allow-empty` the sidecar says `status: empty`), is
+neither retried nor paid for, and points you at `catalog_walk.py categories`
+and the sitemap that lists the leaves. The home page is answered the same way.
 
 **The hub and the home page DO carry products, and they are not the listing.**
 A hub's Apollo blob holds 24 `BaseProduct` nodes and the home page holds 22 —
@@ -339,33 +347,38 @@ below), same exit codes, same run metadata.
 
 |  | HTTP | Playwright | pyppeteer | Selenium | `--cdp-endpoint` |
 |---|---|---|---|---|---|
-| Live-verified here | **yes** | **yes** | no | no | **yes** |
-| Returns the full grid | yes | yes | — | — | yes |
+| Live-verified here | **yes** (to 2026-10-15) | **yes** | **yes**, over CDP (2026-12-15) | no | **yes** (2026-12-15) |
+| Returns the full grid | yes | yes | yes | — | yes |
 | Needs a browser installed | no | yes | yes | yes | no |
 | Authenticated remote CDP | n/a | yes | yes | **no** | — |
 | Authenticated proxy | yes | yes | yes | **no** | n/a |
 | Rotates exits on a refusal | yes | no | no | no | no |
 
-**Live-verified** means it has fetched and parsed a real page from this site,
-in September and October 2026; see [Verification](#verification) for what has
-been refused since.
-pyppeteer and Selenium have been exercised in their own virtualenvs — `pip
-check` clean, suite green, their documented guards asserted — but neither has
-been pointed at homedepot.com.
+**Live-verified** means it has fetched and parsed a real page from this site;
+see [Verification](#verification) for dates and for what has been refused.
+Selenium has been exercised in its own virtualenv — `pip check` clean, suite
+green, its documented guards asserted — but has not been served by
+homedepot.com: it cannot use the Scraping Browser API, the one route served
+on 2026-12-15.
 
 Two limits are real and are stated here rather than left to be discovered:
 
 * **Selenium cannot use an authenticated remote CDP endpoint.** Playwright's
   `connect_over_cdp` takes a full `ws://user:pass@host:port` and authenticates
   on the WebSocket upgrade; chromedriver's `debuggerAddress` takes a bare
-  `host:port` with nowhere to put a password. `--cdp-endpoint` is refused
-  rather than silently ignored.
+  `host:port` with nowhere to put a password. A typed `--cdp-endpoint` is a
+  usage error (exit 2); a `HOMEDEPOT_CDP_ENDPOINT` from `.env` is set aside
+  with a notice and a local Chrome is launched.
 * **Selenium's `--proxy-server` cannot authenticate at all.** The credential is
   stripped and warned about; the warning names the bare address actually handed
   to Chrome.
 
 **pyppeteer is effectively unmaintained** and its own README points at
-Playwright. It is kept for parity.
+Playwright. It is kept for parity. Its own Chromium download (r1181205) is
+x86_64-only and does not start on an arm64 Mac: point `--chromium-path` at an
+installed Chrome or Chromium (for example the one `playwright install
+chromium` downloaded). Without it the run stops at once with exit 5 and says
+so. Over `--cdp-endpoint` no local browser is needed.
 
 **A Scraping Browser profile allows ONE live connection**, and an
 abnormally-ended one holds the lock for a very long time — measured
@@ -517,6 +530,15 @@ pipeline cannot tell that from a fresh success.
 
 ## Measured results
 
+**2026-12-15, `1ce8a11`**, through the 2Captcha Scraping Browser API, US
+profiles: Miter Saws, three pages → **35 rows**, 12/12/11 per page, sku,
+title, price, currency, brand, model, rating, availability and store on all
+35. Repeated 17 minutes later: 0 added, 0 removed, 1 price changed. Product
+pages (`--mode product`) → 1 row each with gtin13 and colour. The same
+listing, one page: pyppeteer over CDP 12 rows, the Docker image 12 rows, the
+Scraper API 12 rows. Three of five fresh US profiles were served; the other
+two got the refusal page.
+
 `playwright_scraper.py` over the Scraping Browser API and `http_scraper.py`
 over curl, 2026-09-22 and 2026-09-23:
 
@@ -555,12 +577,16 @@ category URLs; the product sitemap index spans 96 files.
 
 ## Verification
 
-**No working path as of 2026-12-13.** No path has served content since
-2026-10-15; the 2Captcha Scraping Browser API was re-measured on 2026-12-13 and
-refused as well.
+**Served on 2026-12-15 through the Scraping Browser API, on three of five US
+profiles.** The HTTP route and local browsers were refused.
 
 | Date, commit | Check | Conditions | Result |
 |---|---|---|---|
+| 2026-12-15, `1ce8a11` | `playwright_scraper.py`, Miter Saws, `--pages 3`, through the 2Captcha Scraping Browser API | macOS, five fresh US profiles (`country-us`), one at a time | three profiles served: 35 rows, exit 0 (and 12 rows for a one-page run); two got Home Depot's refusal page (2224 bytes) on every `/b/` and `/p/` URL, however navigated, while the home page was served — exit 3 |
+| 2026-12-15, later, this release | the same, on the two profiles from above | one at a time, about 3 hours later | the profile served in the morning (after about fifteen runs) now got the refusal page; one refused in the morning returned 12 rows. Which exits are served changes within hours |
+| 2026-12-15, `1ce8a11` | `http_scraper.py`, same URL, 1 exit and a pool of 8; `tools/edge_probe.sh 6` | 2Captcha US residential exits | Akamai's interstitial (HTTP 200, 2512 bytes) on every exit, exit 3 |
+| 2026-12-15, `1ce8a11` | `playwright_scraper.py`, local Chromium, headless and `--headful` | the same US residential exits | Home Depot's refusal page, exit 3 |
+| 2026-12-14, `1ce8a11` | Canary, `http_scraper.py` through the `HOMEDEPOT_PROXY` secret | GitHub runner, residential exits | HTTP 403 on every exit, exit 3 |
 | 2026-12-13, `3aae33f` | `playwright_scraper.py`, Miter Saws, `--pages 1`, through the 2Captcha Scraping Browser API | GitHub runner, `HOMEDEPOT_CDP_ENDPOINT` with a US exit, one profile, no local captcha solving | HTTP 200 but Akamai's refusal page (2224 bytes, no site assets) after a 45 s readiness wait, `stop_reason: blocked`, exit 3. A first attempt minutes earlier did not connect (`profile_locked`: the profile was busy) and says nothing about the site |
 | 2026-12-11, `5596ec1` | `http_scraper.py`, Miter Saws, `--pages 1` | one datacentre address, no proxy, no `.env` | Akamai HTTP 403, `stop_reason: blocked`, exit 3 |
 | 2026-12-11, `5596ec1` | `playwright_scraper.py`, same URL, `--pages 1` | headless, same address, no proxy, no `.env` | Akamai HTTP 403, exit 3 |
@@ -579,7 +605,9 @@ python3 diff_runs.py --old miter.2026-09-22.json --new miter.2026-09-23.json
 
 Joins on `sku` and reports added, removed and changed rows. It refuses to
 compare two runs that are not both `complete`, because a partial run's
-un-fetched pages otherwise read as delisted products. A price difference that
+un-fetched pages otherwise read as delisted products — and for the same
+reason two complete runs of different `--pages` or of different listings,
+two modes, or two stores (exit 2; `--force` compares anyway). A price difference that
 comes with a `price_source` difference is reported as `source_changed` rather
 than `changed`: that says something about our own two snapshots, not about the
 site.
@@ -590,9 +618,12 @@ site.
 
 ```bash
 python3 smoke_test.py          # the offline checks, no network, no browser
-python3 -m pytest -q           # the same suite, as one pytest test
+pip install pytest && python3 -m pytest -q   # the same suite, as one pytest test
 python3 .github/ci_checks.py --all
 ```
+
+The suite ignores your `.env` and the `HOMEDEPOT_*` / `TWOCAPTCHA_KEY`
+variables, so it gives the same answer before and after you fill them in.
 
 The suite passes with no engine library installed; absent engines report a
 skip, and CI fails on an *unexpected* skip. `tests.yml` also runs one venv per
@@ -600,10 +631,11 @@ engine and builds the Docker image.
 
 The **canary** (`canary.yml`) is one real run a week (cron `47 4 * * 1`,
 Mondays 04:47 UTC; GitHub may start it later) or on manual dispatch: three
-pages of the Miter Saws category through `HOMEDEPOT_PROXY` (a US residential
-2Captcha proxy, `http_scraper.py` over six session-pinned exits with
-`--proxy-block-retries 5`, so one refused exit does not decide the run) or, without it, `HOMEDEPOT_CDP_ENDPOINT` (country-us,
-Playwright over CDP). It is never skipped to green: with neither secret it
+pages of the Miter Saws category through `HOMEDEPOT_CDP_ENDPOINT` (country-us,
+Playwright over CDP; preferred when set, as the route served on 2026-12-15)
+or, without it, `HOMEDEPOT_PROXY` (a US residential 2Captcha proxy,
+`http_scraper.py` over six session-pinned exits with
+`--proxy-block-retries 5`, so one refused exit does not decide the run). It is never skipped to green: with neither secret it
 fails and names them, and a refused proxy, a block, zero rows or a partial run
 is red too.
 
@@ -619,20 +651,37 @@ empty".
 
 ## Do you need the paid products?
 
-**For the HTTP path: a US residential exit, yes. Everything else, no.** There
-is no captcha to solve here, and in September 2026 the free `http_scraper.py`
-returned the full grid from an unscored exit. On 2026-12-07 every residential
-exit the canary tried was refused; see [Verification](#verification).
+**On 2026-12-15: the Scraping Browser API, yes.** It was the only route
+served. There is no captcha to solve here; in September 2026 the free
+`http_scraper.py` returned the full grid from an unscored residential exit,
+but since 2026-12-07 every residential exit tried has been refused on that
+route; see [Verification](#verification).
 
 What the 2Captcha products buy:
 
-* **[Proxies](https://2captcha.com/proxy)** — `HOMEDEPOT_PROXY`. The US exit
-  this site requires. Exits are scored individually and the rate moves (4 of 6
-  exits served content in one measurement, 1 of 3 an hour later, 3 of 6 later
-  still), so a pool beats a single address.
-* **2Captcha Scraping Browser API** — `HOMEDEPOT_CDP_ENDPOINT`. **The only browser
-  transport measured to work here** (2026-09-22/23, not re-measured since),
-  because a local Chromium is refused outright. `country-us` picks the exit; `pid-` is a persistent profile.
+* **[Proxies](https://2captcha.com/proxy)** — `HOMEDEPOT_PROXY`. In September
+  2026 exits were scored individually and the rate moved (4 of 6 exits served
+  content in one measurement, 1 of 3 an hour later, 3 of 6 later still), so a
+  pool beat a single address. Since 2026-12-07 no residential exit has been
+  served over curl, and a local browser behind one is refused.
+* **2Captcha Scraping Browser API** — `HOMEDEPOT_CDP_ENDPOINT`. **The route
+  measured to work here** (2026-09-22/23 and 2026-12-15), because a local
+  Chromium is refused outright. `country-us` picks the exit; `pid-` is a
+  persistent profile. Exits differ and change: on 2026-12-15 three of five US
+  profiles were served in the morning; hours later one of them, after about
+  fifteen runs, was refused and one of the refused two was served. On exit 3
+  the run says to move to another profile:
+
+  ```bash
+  python3 tools/browser_profile_client.py accounts
+  python3 tools/browser_profile_client.py profiles --account-id N
+  python3 tools/browser_profile_client.py connection --account-id N \
+      --profile-id PID --no-proxy --write-env
+  ```
+
+  Pick a profile whose `country` is `us`. Leave about a minute between two
+  runs on one profile: it holds a lock after each connection
+  (`profile_locked`).
 * **[Captcha solving](https://2captcha.com)** — `TWOCAPTCHA_KEY`. On this site
   it has never had anything to do: no widget has appeared on a listing or a
   product page. If one does, the browser engines buy at most one solve per

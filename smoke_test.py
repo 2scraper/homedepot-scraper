@@ -1102,7 +1102,13 @@ def test_pyppeteer_keeps_the_password_off_the_command_line():
     eq("a credential-less proxy is unchanged", bare2, "http://proxy.invalid:2334")
     eq("and reports no user", user2, None)
     source = inspect.getsource(puppeteer_scraper)
-    check("credentials go through page.authenticate", "authenticate(" in source)
+    # page.authenticate rides on Network.setRequestInterception, which
+    # Chrome 157+ removed; the credentials are answered through CDP Fetch.
+    check("credentials go through CDP Fetch.authRequired, not page.authenticate",
+          "Fetch.authRequired" in source and "page.authenticate(" not in source
+          and ".authenticate(credentials" not in source)
+    check("pyppeteer takes --chromium-path and checks its own Chromium first",
+          "--chromium-path" in source and "_check_bundled_chromium()" in source)
 
 
 def test_no_javascript_crosses_the_bridge():
@@ -1339,6 +1345,9 @@ def test_fetch_rotates_on_a_refusal_not_on_a_timeout():
             return Blocked()
 
     def rotate():
+        # Like the real one: stops after --proxy-block-retries moves.
+        if rotations["n"] >= 5:
+            return None
         rotations["n"] += 1
         return Session(), "masked"
 
@@ -1346,6 +1355,20 @@ def test_fetch_rotates_on_a_refusal_not_on_a_timeout():
                        retries=2, retry_delay=0, rotate=rotate)
     check("a 403 rotates the exit", rotations["n"] >= 1,
           "(got %d)" % rotations["n"])
+    # --proxy-block-retries 5 with the default --retries 2 used to give two
+    # moves: rotation shared the same-exit attempt budget (2026-12-14 canary).
+    eq("--proxy-block-retries is not capped by --retries", rotations["n"], 5)
+
+    endless = {"n": 0}
+
+    def rotate_forever():
+        endless["n"] += 1
+        return Session(), "masked"
+
+    http_scraper.fetch(Session(), "https://www.homedepot.com/b/X/N-1", 5,
+                       retries=0, retry_delay=0, rotate=rotate_forever)
+    eq("a rotate that never says 'no more' still ends",
+       endless["n"], http_scraper.MAX_EXIT_MOVES)
 
 
 def test_unresolved_names():
@@ -3295,7 +3318,104 @@ def test_fingerprint_is_applied_to_a_real_local_chromium():
         srv.shutdown()
 
 
+def test_readme_run_2026_12_15():
+    """Defects found by the README-literal run of 2026-12-15."""
+    import output_writer as O
+    import product_parser as P
+    import browser_bridge
+    import scraper_api_client
+    import catalog_walk
+    import diff_runs
+    from unittest import mock
+
+    oops, denied = fixture("blocked_oops.html"), fixture("blocked_access_denied.html")
+    eq("the branded 'Oops' page is a refusal of the CLIENT", P.refusal_kind(oops), "client")
+    eq("Akamai 'Access Denied' is a refusal of the ADDRESS", P.refusal_kind(denied), "address")
+    msg = browser_bridge.not_served_message(1, "blocked", 200, oops, True, cdp=True)
+    check("over CDP, 'Oops' advises another profile, not a US exit",
+          "another profile" in msg and "US residential exit is what" not in msg
+          and "headless" not in msg, msg)
+    msg = browser_bridge.not_served_message(1, "blocked", 403, oops, True, proxied=True)
+    check("for a local browser, 'Oops' points at --cdp-endpoint",
+          "--cdp-endpoint" in msg and "refused this address" not in msg, msg)
+
+    check("the home page is not called a category hub",
+          "HOME PAGE" in P.hub_message(1, "https://www.homedepot.com/")
+          and "HUB" in P.hub_message(1, "https://www.homedepot.com/b/Tools/N-5yc1vZc1xy"))
+    check("the hub message names where the leaves are",
+          "catalog_walk.py categories" in P.hub_message(1, "https://x/b/Tools/N-1"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = os.path.join(tmp, "hub")
+        rc, _ = _quiet(O.finish_run, [], prefix, "json", True, blocked=False,
+                       stop_reason="hub_not_a_listing", pages_requested=1,
+                       pages_completed=0, start_url="u", final_url="u")
+        meta = json.load(open(prefix + ".meta.json"))
+        eq("a hub with --allow-empty exits 4 ...", rc, 4)
+        eq("... and its sidecar says 'empty', not 'failed'", meta["status"], "empty")
+
+        def run(pages, name, url="https://www.homedepot.com/b/A/N-1"):
+            pre = os.path.join(tmp, name)
+            _quiet(O.finish_run, [O.Product(sku="1", title="t", price=1.0, currency="USD",
+                                            store_id="121")],
+                   pre, "json", False, blocked=False, stop_reason="completed",
+                   pages_requested=pages, pages_completed=pages, start_url=url,
+                   final_url=url, scope={"store_id": "121"})
+            return pre + ".json"
+        three, one = run(3, "three"), run(1, "one")
+        other = run(3, "other", "https://www.homedepot.com/b/B/N-2")
+        def diff(*argv):
+            with mock.patch.object(sys, "argv", ["diff_runs.py", *argv]):
+                return _quiet(diff_runs.main)[0]
+        eq("diff refuses --pages 3 against --pages 1", diff("--old", three, "--new", one), 2)
+        eq("diff refuses two different listings", diff("--old", three, "--new", other), 2)
+        eq("... and --force still compares", diff("--old", three, "--new", one, "--force"), 0)
+        eq("the same listing and page count still compares",
+           diff("--old", three, "--new", run(3, "again")), 0)
+
+    eq("the Scraper API is called on its own host",
+       scraper_api_client.SYNC_ENDPOINT, "https://scraper.2captcha.com/tasks/sync")
+    src = open(os.path.join(HERE, "catalog_walk.py"), encoding="utf-8").read()
+    check("catalog_walk says when it stopped at --limit", "stopped at --limit" in src)
+
+    parser = browser_bridge.build_parser("t")
+    try:
+        _quiet(browser_bridge.parse_args, parser,
+               ["--url", "https://www.homedepot.com/b/A/N-1",
+                "--cdp-endpoint", "ws://u:p@cb.example:9222"], cdp_capable=False)
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    eq("selenium: a typed --cdp-endpoint is a usage error (exit 2)", code, 2)
+    with mock.patch.dict(os.environ, {"HOMEDEPOT_CDP_ENDPOINT": "ws://u:p@cb.example:9222",
+                                      "HOMEDEPOT_PROXY": "http://u:p@proxy.example:1"}):
+        args, text = _quiet(browser_bridge.parse_args, browser_bridge.build_parser("t"),
+                            ["--url", "https://www.homedepot.com/b/A/N-1"],
+                            cdp_capable=False)
+        check("selenium: an endpoint from .env is set aside, the proxy kept",
+              args.cdp_endpoint is None and args.proxy, text)
+        args, text = _quiet(browser_bridge.parse_args, browser_bridge.build_parser("t"),
+                            ["--url", "https://www.homedepot.com/b/A/N-1"])
+        check("a proxy from .env is not reported as a typed --proxy",
+              "--proxy is ignored" not in text and "HOMEDEPOT_PROXY is not used" in text, text)
+
+
+def _hermetic_environment():
+    """Run the suite as on a clean checkout, whatever the user's `.env` holds.
+
+    The checks set up their own proxies, keys and endpoints; a filled-in
+    `.env` (README: "fill in HOMEDEPOT_PROXY at minimum") or an exported
+    variable must not leak into them.
+    """
+    from pathlib import Path
+    import env_config
+    env_config.ENV_PATH = Path(tempfile.gettempdir()) / "homedepot-smoke-no.env"
+    for name in list(env_config.ENV_KEYS) + ["HOMEDEPOT_URL"]:
+        os.environ.pop(name, None)
+
+
 def main():
+    _hermetic_environment()
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]
     for test in tests:

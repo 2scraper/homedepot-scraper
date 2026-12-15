@@ -148,7 +148,7 @@ class SeleniumDriver:
 def main(argv=None) -> int:
     parser = browser_bridge.build_parser(
         "Scrape homedepot.com with Selenium.")
-    args = browser_bridge.parse_args(parser, argv)
+    args = browser_bridge.parse_args(parser, argv, cdp_capable=False)
     return browser_bridge.run(args, SeleniumDriver(args))
 
 

@@ -10,13 +10,16 @@ name: canary
 # answers HTTP 403 to a non-US address and a GitHub runner is a datacentre
 # address (README, measured 2026-09-22), so it needs ONE of these secrets:
 #
-#   HOMEDEPOT_PROXY         a US residential 2Captcha proxy URL
-#                           (login:pass@host:port). Runs http_scraper.py, the
-#                           repo's primary engine, over six session-pinned exits.
 #   HOMEDEPOT_CDP_ENDPOINT  a Scraping Browser endpoint with country-us. Runs
-#                           playwright_scraper.py over CDP. (A LOCAL Chromium
-#                           behind a proxy was refused 10 of 10 times in the
-#                           README's measurements, so it is not used here.)
+#                           playwright_scraper.py over CDP. PREFERRED when set:
+#                           on 2026-12-15 it was the only route served (three
+#                           of five US profiles), while every residential exit
+#                           got Akamai's interstitial over curl.
+#   HOMEDEPOT_PROXY         a US residential 2Captcha proxy URL
+#                           (login:pass@host:port). Runs http_scraper.py over
+#                           six session-pinned exits, used when no endpoint is
+#                           set. (A LOCAL Chromium behind a proxy was refused
+#                           in every measurement, so it is not used here.)
 #
 # With neither, the job FAILS with an ::error:: naming them. A canary that
 # skipped green every day for weeks tested nothing, and its badge said it did.
@@ -52,7 +55,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          if [ "$HAS_PROXY" != "true" ]; then
+          if [ "$HAS_CDP" = "true" ]; then
             # Over CDP the browser is remote: the Python package is enough,
             # no local Chromium is downloaded.
             pip install -r requirements-playwright.txt
@@ -68,7 +71,7 @@ jobs:
         run: |
           # GitHub runs `run:` under `bash -e`; capture the exit code first.
           set +e
-          if [ "$HAS_PROXY" = "true" ]; then
+          if [ "$HAS_CDP" != "true" ]; then
             unset HOMEDEPOT_CDP_ENDPOINT
             # Six session-pinned exits minted from the one credential, and a
             # refused page may move to another up to 5 times. A single
@@ -99,7 +102,7 @@ jobs:
         run: |
           case "$rc" in
             0) ;;
-            3) echo "::error::exit 3: the site refused this exit. The secret is set but its address is not served — use a US residential exit."; exit 1 ;;
+            3) echo "::error::exit 3: the site refused this exit. Exits differ (2026-12-15: three of five US Scraping Browser profiles served, two refused) — point HOMEDEPOT_CDP_ENDPOINT at another profile."; exit 1 ;;
             4) echo "::error::exit 4: zero products from a category that has them."; exit 1 ;;
             5) echo "::error::exit 5: the site was never reached (timeout, dead proxy, expired CDP endpoint), or a served page parsed to nothing."; exit 1 ;;
             6) echo "::error::exit 6: a partial run."; exit 1 ;;

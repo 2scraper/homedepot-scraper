@@ -508,7 +508,13 @@ def finish_run(rows: Sequence[Any], out_prefix: str, fmt: str,
                         row_cls=row_cls)
     wrote_output = bool(rows) or allow_empty
 
-    status = "complete" if (rows and complete) else ("partial" if rows else "failed")
+    # A hub or a served listing that really holds nothing is a correct,
+    # final answer (exit 4), not a failure: say so in the sidecar too
+    # (2026-12-15: a hub with --allow-empty was written as "failed").
+    empty_answer = (not rows and not blocked
+                    and stop_reason in EMPTY_ANSWER_STOP_REASONS)
+    status = ("complete" if (rows and complete) else
+              "partial" if rows else "empty" if empty_answer else "failed")
     base = run_meta(
         status=status, stop_reason=stop_reason,
         pages_requested=pages_requested, pages_completed=pages_completed,

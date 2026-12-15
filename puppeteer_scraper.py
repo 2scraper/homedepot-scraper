@@ -17,6 +17,9 @@ on the WebSocket upgrade.
 from __future__ import annotations
 
 import asyncio
+import os
+import platform
+import subprocess
 import sys
 
 import browser_bridge
@@ -67,11 +70,25 @@ class PuppeteerDriver:
                 options["args"].append("--proxy-server=%s" % bare)
                 if user:
                     credentials = {"username": user, "password": password}
-            self._browser = self._run(launch(**options))
+            chromium_path = getattr(self.args, "chromium_path", None)
+            if chromium_path:
+                options["executablePath"] = chromium_path
+            else:
+                _check_bundled_chromium()
+            try:
+                self._browser = self._run(launch(**options))
+            except Exception as exc:  # noqa: BLE001 - pyppeteer raises several types
+                raise browser_bridge.BridgeError(
+                    "the browser did not start (%s: %s). %s"
+                    % (type(exc).__name__,
+                       browser_bridge.mask_text(str(exc)).strip() or "no reason given",
+                       "Check --chromium-path." if chromium_path
+                       else _NO_BUNDLED_CHROMIUM)) from None
             self._page = self._run(self._browser.newPage())
             if credentials:
-                # Through the driver's own field, never on the command line.
-                self._run(self._page.authenticate(credentials))
+                # Through CDP, never on the command line; see _answer_proxy_auth.
+                self._run(_answer_proxy_auth(self._page, credentials["username"],
+                                             credentials["password"]))
             if proxy_pool.should_block_media(self.args, proxy_in_use=bool(pool)):
                 self._run(proxy_pool.pyppeteer_block_media(self._page))
                 self.media_blocked = True
@@ -137,12 +154,37 @@ class PuppeteerDriver:
     def stop(self):
         try:
             if self._browser is not None:
-                self._run(self._browser.close())
+                if self.args.cdp_endpoint:
+                    # A remote browser is not ours to close: disconnect, and
+                    # let the Scraping Browser end its own session.
+                    if self._page is not None:
+                        self._run(self._page.close())
+                    self._run(self._browser.disconnect())
+                else:
+                    self._run(self._browser.close())
         except Exception:
             pass
         finally:
             if self._loop is not None:
+                self._drain()
                 self._loop.close()
+
+    def _drain(self):
+        """Finish pyppeteer's background tasks on the loop before closing it.
+
+        Its websocket reader and close handshake were still pending when the
+        loop closed, and printed seven "Event loop is closed" / "Task was
+        destroyed" tracebacks after every CDP run (2026-12-15)."""
+        try:
+            pending = [t for t in asyncio.all_tasks(self._loop) if not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                self._loop.run_until_complete(
+                    asyncio.gather(*pending, return_exceptions=True))
+            self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+        except Exception:  # noqa: BLE001 - best effort at shutdown
+            pass
 
 
 def _split(url):
@@ -156,9 +198,91 @@ def _split(url):
     return "%s://%s" % (scheme, host), parts.username, parts.password
 
 
+_NO_BUNDLED_CHROMIUM = (
+    "pyppeteer's own Chromium download is an old build that does not run "
+    "everywhere (it is x86_64-only and exits at once on an arm64 Mac); point "
+    "--chromium-path at an installed Chrome or Chromium, e.g. the one "
+    "`playwright install chromium` downloads.")
+
+
+def _is_x86_64_on_arm64_mac(exe: str) -> bool:
+    """True for an x86_64-only Mach-O on an arm64 Mac.
+
+    pyppeteer downloads such a build there (r1181205). It answers `--version`
+    under Rosetta but closes at once when launched, after a 30 s wait and with
+    an empty reason (2026-12-15), so `--version` alone does not tell.
+    """
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        with open(exe, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return False
+    # 64-bit Mach-O, little-endian magic, then cputype CPU_TYPE_X86_64.
+    return head[:4] == b"\xcf\xfa\xed\xfe" and head[4:8] == b"\x07\x00\x00\x01"
+
+
+def _check_bundled_chromium() -> None:
+    """Refuse pyppeteer's downloaded Chromium up front when it cannot run.
+
+    A Chromium not downloaded yet is left to `launch()`, which downloads it.
+    """
+    try:
+        from pyppeteer.chromium_downloader import chromium_executable
+        exe = str(chromium_executable())
+    except Exception:  # noqa: BLE001 - layout differs between pyppeteer versions
+        return
+    if not os.path.exists(exe):
+        return
+    if _is_x86_64_on_arm64_mac(exe):
+        ok = False
+    else:
+        try:
+            ok = subprocess.run([exe, "--version"], capture_output=True,
+                                timeout=20).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+    if not ok:
+        raise browser_bridge.BridgeError(
+            "the browser did not start (pyppeteer's own Chromium at %s does "
+            "not run here). %s" % (exe, _NO_BUNDLED_CHROMIUM))
+
+
+async def _answer_proxy_auth(page, user: str, password: str):
+    """Proxy credentials through CDP `Fetch.authRequired`.
+
+    `page.authenticate` rides on Network.setRequestInterception, which
+    Chrome 157+ removed, so with a current Chrome (--chromium-path) a proxy's
+    407 went unanswered. The Fetch domain works on old and new builds.
+    """
+    client = page._client
+
+    def paused(event):
+        asyncio.ensure_future(client.send(
+            "Fetch.continueRequest", {"requestId": event["requestId"]}))
+
+    def auth(event):
+        asyncio.ensure_future(client.send("Fetch.continueWithAuth", {
+            "requestId": event["requestId"],
+            "authChallengeResponse": {"response": "ProvideCredentials",
+                                      "username": user,
+                                      "password": password}}))
+
+    client.on("Fetch.requestPaused", paused)
+    client.on("Fetch.authRequired", auth)
+    await client.send("Fetch.enable", {"handleAuthRequests": True,
+                                       "patterns": [{"urlPattern": "*"}]})
+
+
 def main(argv=None) -> int:
     parser = browser_bridge.build_parser(
         "Scrape homedepot.com with pyppeteer.")
+    parser.add_argument(
+        "--chromium-path", default=None,
+        help="Chrome or Chromium binary to launch instead of pyppeteer's own "
+             "download, which is x86_64-only and does not start on an arm64 "
+             "Mac. Ignored with --cdp-endpoint.")
     args = browser_bridge.parse_args(parser, argv)
     return browser_bridge.run(args, PuppeteerDriver(args))
 

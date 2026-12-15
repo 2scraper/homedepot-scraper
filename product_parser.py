@@ -942,6 +942,25 @@ def detect_page_state(html: str, *, status: Optional[int] = None,
     return "empty"
 
 
+def refusal_kind(html: str) -> Optional[str]:
+    """Which of the two refusals a not-served page is, by its body.
+
+    "client": Home Depot's own branded "Oops!! Something went wrong" page —
+    the site refusing the CLIENT. On 2026-12-15 a local Chromium got it
+    through a US residential exit, and so did two of five Scraping Browser
+    API US exits, while the other three were served: the address was
+    American and residential, so "get a US exit" was the wrong advice.
+    "address": Akamai's "Access Denied" (errors.edgesuite.net) — the ADDRESS
+    is refused. None: neither (an interstitial, an empty document).
+    """
+    lowered = (html or "").lower()
+    if "oops!! something went wrong" in lowered:
+        return "client"
+    if "errors.edgesuite.net" in lowered or "access denied" in lowered:
+        return "address"
+    return None
+
+
 def is_hub_url(url: str) -> bool:
     """A best-effort guess BEFORE fetching, used only to warn.
 
@@ -1187,3 +1206,20 @@ def parse(html: str, mode: str = "category", **kwargs) -> List[Any]:
     if mode == "product":
         return parse_product(html, **kwargs)
     return parse_category(html, **kwargs)
+
+
+SITEMAP_OF_LEAVES = "https://www.homedepot.com/sitemap/B/PLPs.xml"
+
+
+def hub_message(page: int, url: str) -> str:
+    """A served page with no grid: say what it is and where the leaves are.
+
+    The home page lands here too (it has no `plppage` model either), and
+    calling it a "category hub" was wrong (2026-12-15)."""
+    path = urlparse(url or "").path
+    what = ("the HOME PAGE" if path in ("", "/")
+            else "a category HUB, not a product listing")
+    return ("page %d: %s is %s — it has no grid (its products are "
+            "recommendation carousels and are not read). Pick a leaf "
+            "category: `python3 catalog_walk.py categories` lists them, "
+            "from %s." % (page, url, what, SITEMAP_OF_LEAVES))
